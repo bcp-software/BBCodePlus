@@ -9,8 +9,8 @@ Incorporates the following configurable features:
 * Editor with toolbars and preview (using [jQuery MarkItUp](http://markitup.jaysalvat.com/home/)).
 * BBCode processing.
 * Syntax Highlighting (using [prismjs](http://prismjs.com/)).
-* Mostly compatible with the Mantis Formatting plugin (this means they can both be enabled, if desired).
-* NOTE: This plugin does **NOT** interact well with the **Markdown Processing** feature of the Mantis Formatting plugin. Disabling the functionality is advised.
+* Compatible with the MantisCoreFormatting plugin (both can be enabled simultaneously).
+* Compatible with the **Markdown Processing** feature of MantisCoreFormatting (since v2.1.20).
 
 ## Repository Information
 
@@ -25,6 +25,14 @@ Incorporates the following configurable features:
 If you would like to contribute to BBCode plus, please [read this guide first](https://github.com/mantisbt-plugins/BBCodePlus/wiki/Contributing-to-BBCodePlus). 
 
 ## Change Log
+
+### 2.1.20
+
+- Fixed compatibility with MantisCoreFormatting **Markdown Processing**. BBCode `[*]` list items now render correctly when markdown is enabled. Parsedown was corrupting `[*]` markers by treating the `*` as an emphasis delimiter, pairing it with the `*` from the next `[*]` item and generating `[<em>]item1[</em>]item2` instead of proper list items.
+- Fixed mutation bug in `Parser::only()` and `Parser::except()`: both methods permanently stripped parsers from `$this->parsers` on first call, causing subsequent calls on the same instance to see a reduced parser list. They now return a clone, leaving the original instance unchanged.
+- HTML list tags (`<ul>`, `<ol>`, `<li>`) are no longer round-tripped through BBCode when markdown is active, preventing multi-line content truncation and malformed nested `<li>` tags.
+- Markdown-rendered links are now preserved when URL processing is enabled alongside markdown.
+- Removed markdown incompatibility warning banner (no longer applicable).
 
 ### 2.1.19
 

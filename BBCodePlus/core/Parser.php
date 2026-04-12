@@ -25,18 +25,20 @@ class Parser
     {
         $only = is_array($only) ? $only : func_get_args();
 
-        $this->parsers = array_intersect_key($this->parsers, array_flip((array) $only));
+        $clone = clone $this;
+        $clone->parsers = array_intersect_key($this->parsers, array_flip((array) $only));
 
-        return $this;
+        return $clone;
     }
 
     public function except($except = null)
     {
         $except = is_array($except) ? $except : func_get_args();
 
-        $this->parsers = array_diff_key($this->parsers, array_flip((array) $except));
+        $clone = clone $this;
+        $clone->parsers = array_diff_key($this->parsers, array_flip((array) $except));
 
-        return $this;
+        return $clone;
     }
 
     public function addParser($name, $pattern, $replace, $content)

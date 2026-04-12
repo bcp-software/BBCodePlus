@@ -23,7 +23,7 @@
          $this->name        = plugin_lang_get( 'title' );
          $this->description = plugin_lang_get( 'description' );
          $this->page        = 'config';
-         $this->version     = '2.1.19';
+         $this->version     = '2.1.20';
 
          $this->requires['MantisCore'] = '2.0.0';
          # this plugin can coexist with MantisCoreFormatting.
@@ -85,13 +85,8 @@
        * @return  void
        */
       function content_begin() {
-         if ( ON == $this->t_MantisCoreFormatting_process_markdown ) {
-            # display a warning if markdown processing is on.
-            $output = '<div class="alert alert-warning" id="check-notice-warnings">'.
-               plugin_lang_get( 'title' ) . ': '. plugin_lang_get( 'markdown_warning' ) . '</div>';
-         } else {
-            $output = '';
-         }
+         # when markdown is active, BBCodePlus yields to MantisCoreFormatting for text processing.
+         $output = '';
          # add image picker modal.
          $output .= '<div id="bbcodeplus-image-picker" class="bbcodeplus modal">';
          $output .= '<div class="bbcodeplus modal-content widget-box widget-color-blue2">';
@@ -308,7 +303,9 @@
          $p_string = preg_replace( '/<a href="([^"]*)" title="([^"]*)">([^"]*)<\/a>/is', '[url=$1]$3[/url]', $p_string);
          $p_string = preg_replace( '/<a href="([^"]*)" title="([^"]*)" class="resolved">([^"]*)<\/a>/is', '[url=$1 resolved]$3[/url]', $p_string);
          # strip all the auto generated URLs by MantisCoreFormatting plugin to avoid mangling.
-         if ( ON == $this->t_MantisCoreFormatting_process_urls ) {
+         # when markdown is active we must NOT strip hrefs, because MantisCoreFormatting renders
+         # markdown links ([text](url)) to <a> tags that we want to preserve, not destroy.
+         if ( ON == $this->t_MantisCoreFormatting_process_urls && OFF == $this->t_MantisCoreFormatting_process_markdown ) {
             $p_string = string_strip_hrefs( $p_string );
          }
          
@@ -323,8 +320,68 @@
             $p_string = string_html_specialchars( $p_string );
             $p_string = string_restore_valid_html_tags( $p_string, $p_multiline );
          }
-         # convert all remaining major html items to bbcode for uniform processing.
-         $p_string = $this->t_HTML->except('linebreak')->parse($p_string);
+         # Restore [*] list item markers corrupted by Parsedown's emphasis engine.
+         #
+         # Root cause: when MantisCoreFormatting's Parsedown processes BBCode text, it
+         # sees "[*]" as a potential Markdown link. The link parse fails (no URL after "]"),
+         # so Parsedown backtracks and re-scans the bare "*" as an emphasis delimiter.
+         # It then pairs that "*" with the "*" from the NEXT "[*]" item in the list,
+         # creating a cross-item <em> span:
+         #
+         #   [*]**item 1**   →   [<em>]<strong>item 1</strong>
+         #   [*]**item 2**   →   [</em>]<strong>item 2</strong>
+         #
+         # After BBCodePlus's HTMLParser converts <em>→[i] and <strong>→[b], and
+         # BBCodeParser converts [i]→<i> and [b]→<b>, the output is:
+         #
+         #   [<i>]<b>item 1</b>   ← bullet marker destroyed, wrapped in <i>
+         #   [</i>]<b>item 2</b>
+         #
+         # This str_replace restores the corrupted markers before further processing,
+         # allowing BBCodeParser to convert [*] → <li> correctly.
+         #
+         # Coverage: handles the cross-item even-pair case (items 1+2, 3+4, etc.).
+         # Odd-numbered lists are safe because the last unmatched * is output literally,
+         # leaving its [*] intact and needing no restoration.
+         #
+         # Limitation: does NOT cover "[*]*italic text*" within a SINGLE item, where
+         # the * from [*] pairs with the opening * of *italic*, producing
+         # "[<em>italic text</em>]". The upstream fix in MantisMarkdown::inlineLink()
+         # prevents this by short-circuiting [*] before Parsedown ever attempts emphasis.
+         # This str_replace is defense-in-depth for cases where that fix is not yet
+         # active (e.g. PHP OPcache serving a stale MantisMarkdown.php).
+         if ( ON == $this->t_MantisCoreFormatting_process_markdown ) {
+            $p_string = str_replace( '[<em>]', '[*]', $p_string );
+            $p_string = str_replace( '[</em>]', '[*]', $p_string );
+         }
+         # Convert remaining HTML tags to BBCode for uniform processing by BBCodeParser.
+         # The linebreak parser is always skipped here: its "replace" value is a regex
+         # pattern (/\r\n/) instead of a replacement string, which causes preg_replace
+         # to use it incorrectly and corrupt newlines.
+         #
+         # When markdown is active, the list-related HTML parsers are also skipped:
+         #   - orderedlistnumerical : <ol>  → [list=1]
+         #   - unorderedlist        : <ul>  → [list]
+         #   - listitem             : <li>  → [*]
+         #
+         # Skipping these prevents two bugs that occur when Markdown-generated lists
+         # are needlessly round-tripped through BBCode and back:
+         #
+         #   1. Multi-line list item content gets truncated: BBCodeParser's listitem
+         #      pattern /\[\*\](.*)/ has no /s flag, so it stops at the first \n,
+         #      orphaning any content that continues on the next line.
+         #
+         #   2. A literal "[*]" inside list item content (e.g. written by the user as
+         #      a pointer marker) re-triggers the searchAndReplace while-loop a second
+         #      time, causing malformed nested <li> tags in the output.
+         #
+         # When markdown is OFF, lists come from BBCode [list]/[*] tags which are
+         # already on single lines, so the round-trip is safe and necessary.
+         if ( ON == $this->t_MantisCoreFormatting_process_markdown ) {
+            $p_string = $this->t_HTML->except('linebreak', 'orderedlistnumerical', 'unorderedlist', 'listitem')->parse($p_string);
+         } else {
+            $p_string = $this->t_HTML->except('linebreak')->parse($p_string);
+         }
          # escape all html code inside <code> tags.
          $p_string = $this->string_escape_code( $p_string );
          # parse the BBCode.
@@ -342,6 +399,11 @@
          $p_string = preg_replace( '/<\/ol><br \/>/is', '</ol>', $p_string);
          $p_string = preg_replace( '/<\/ul><br \/>/is', '</ul>', $p_string);
          $p_string = preg_replace( '/<\/li><br \/>/is', '</li>', $p_string);
+         # Remove <br /> inserted by Parsedown (breaksEnabled=true) at the end of each
+         # [*] item line, which ends up inside the <li> just before </li>.
+         # The existing pattern above handles </li><br /> (br AFTER the closing tag);
+         # this pattern handles <br /></li> (br INSIDE the <li>, before the closing tag).
+         $p_string = preg_replace( '/<br \/>\s*<\/li>/is', '</li>', $p_string);
          $p_string = preg_replace( '/(<li>.*?)<br \/>/is', '$1', $p_string);
          $p_string = preg_replace( '/(<hr\/>.*?)<br \/>/is', '$1', $p_string);
          $p_string = preg_replace( '/(<\/h.*?>.*?)<br \/>/is', '$1', $p_string);
